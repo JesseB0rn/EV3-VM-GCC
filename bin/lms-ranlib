@@ -1,0 +1,3 @@
+#!/bin/sh
+# ranlib is a no-op for LMS archives
+exit 0

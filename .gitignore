@@ -1,0 +1,12 @@
+build/
+install/
+runtime/out/
+*.rbf
+*.rbf.dbg
+*.o
+*.d
+__pycache__/
+.DS_Store
+# LEGO documentation (not redistributable)
+*.pdf
+docs/

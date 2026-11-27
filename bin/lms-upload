@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+import os, sys
+here = os.path.dirname(os.path.realpath(__file__))
+try:
+    import hid  # noqa: F401  (USB support)
+except ImportError:
+    venv = os.path.join(here, "..", "build", "venv", "bin", "python")
+    if os.path.exists(venv) and not os.environ.get("LMS_IN_VENV"):
+        os.environ["LMS_IN_VENV"] = "1"
+        os.execv(venv, [venv, os.path.realpath(__file__)] + sys.argv[1:])
+sys.path.insert(0, os.path.join(here, "..", "tools"))
+from lmstools.upload import main
+sys.exit(main())
