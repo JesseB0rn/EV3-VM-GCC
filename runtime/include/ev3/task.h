@@ -30,6 +30,9 @@
 
 #include <lms.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 #define TASK_MAX_THREADS 8      /* main + up to 7 tasks */
 
 typedef int task_t;
@@ -77,5 +80,9 @@ typedef struct
 void mutex_init (mutex_t *m);
 void mutex_lock (mutex_t *m);
 void mutex_unlock (mutex_t *m);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _EV3_TASK_H */

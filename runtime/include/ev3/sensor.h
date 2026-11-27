@@ -8,6 +8,9 @@
 
 #include <lms.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 #define IN_1 0
 #define IN_2 1
 #define IN_3 2
@@ -181,5 +184,9 @@ motor_sensor_degrees (int port)
 {
   return sensor_read_si_mode (port, 0, 0);
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _EV3_SENSOR_H */

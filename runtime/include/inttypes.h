@@ -1,6 +1,9 @@
 #ifndef _INTTYPES_H
 #define _INTTYPES_H
 #include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 #define PRId8 "d"
 #define PRId16 "d"
 #define PRId32 "ld"
@@ -16,4 +19,8 @@
 #define PRIdPTR "d"
 #define PRIuPTR "u"
 #define PRIxPTR "x"
+#ifdef __cplusplus
+}
+#endif
+
 #endif

@@ -187,9 +187,10 @@ def enc_var(off, glob, handle, w):
 class Linker:
     def __init__(self, stack=isa.DEFAULT_STACK, heap=isa.DEFAULT_HEAP,
                  slot=isa.DEFAULT_SLOT, entry="main", undefined=(), tasks=None,
-                 task_stack=isa.DEFAULT_TASK_STACK):
+                 task_stack=isa.DEFAULT_TASK_STACK, gc=True):
         self.force_undefined = set(undefined)
         self.tasks = tasks              # None: automatic (see link())
+        self.gc = gc
         self.task_stack = task_stack
         self.ntasks = 0
         self.stack = stack
@@ -237,6 +238,85 @@ class Linker:
                 "__stack_limit", "__data_start", "__bss_start", "__bss_end",
                 "__end", "__lms_exit", "__global_bytes", "__lms_start",
                 "__lms_tasks", "__lms_ntasks", "__lms_task_stack"}
+
+    # -- COMDAT groups and unused sections ------------------------------------
+    def drop_duplicate_groups(self):
+        """Keep the first copy of every COMDAT group (C++ inline functions,
+        templates, vtables), drop the others."""
+        seen = set()
+        for o in self.objects:
+            groups = {s.get("group") for s in o["sections"].values()} - {None}
+            for key in [k for k, s in o["sections"].items() if s.get("group") in seen]:
+                del o["sections"][key]
+            seen |= groups
+
+    def gc_sections(self):
+        """Drop code / data sections nothing reachable refers to."""
+        owner = {}                          # global symbol -> (obj index, section key)
+        owner_weak = {}
+        local_owner = []
+        for n, o in enumerate(self.objects):
+            loc = {}
+            for key, s in o["sections"].items():
+                for it in s["items"]:
+                    if it[0] == "label":
+                        loc[it[1]] = key
+            local_owner.append(loc)
+            for g in o["globals"]:
+                if g not in loc:
+                    continue
+                weak = g in o["weak"]
+                if g not in owner or (owner_weak[g] and not weak):
+                    owner[g] = (n, loc[g])
+                    owner_weak[g] = weak
+
+        def refs(n, key):
+            out = set()
+
+            def scan(x):
+                if isinstance(x, dict):
+                    if "c" in x and "s" in x and isinstance(x["s"], dict):
+                        out.update(x["s"].keys())
+                    else:
+                        for v in x.values():
+                            scan(v)
+                elif isinstance(x, list):
+                    for v in x:
+                        scan(v)
+            scan(self.objects[n]["sections"][key]["items"])
+            return out
+
+        live = set()
+        work = []
+
+        def mark_symbol(n, sym):
+            if sym in local_owner[n] and sym not in self.objects[n]["globals"]:
+                work.append((n, local_owner[n][sym]))
+            elif sym in owner:
+                work.append(owner[sym])
+
+        for sym in {self.entry} | self.force_undefined | {"__lms_debug"}:
+            if sym in owner:
+                work.append(owner[sym])
+        for n, o in enumerate(self.objects):
+            for key, s in o["sections"].items():
+                if s["kind"] in ("init", "fini") or s["kind"] is None:
+                    work.append((n, key))
+        while work:
+            item = work.pop()
+            if item in live:
+                continue
+            live.add(item)
+            n, key = item
+            for sym in refs(n, key):
+                mark_symbol(n, sym)
+        removed = 0
+        for n, o in enumerate(self.objects):
+            for key in list(o["sections"]):
+                if (n, key) not in live:
+                    removed += 1
+                    del o["sections"][key]
+        return removed
 
     # -- symbol scoping -----------------------------------------------------
     def qualify(self):
@@ -329,22 +409,29 @@ class Linker:
             while len(mem) % a:
                 mem.append(0)
 
+        def prio(s):
+            # .init_array.NNNNN / .fini_array.NNNNN: priority NNNNN (lower
+            # first); unnumbered sections and .ctors last.
+            name = s.get("name", "")
+            tail = name.rsplit(".", 1)[-1]
+            return int(tail) if tail.isdigit() else 65536
+
         self.data_start = len(mem)
         for kind in ("data", "init", "fini", "bss"):
             if kind == "bss":
                 align(4)
                 self.bss_start = len(mem)
-            for o in self.objects:
-                for name, s in o["sections"].items():
-                    if s["kind"] != kind:
-                        continue
-                    align(max(s["align"], 1))
-                    if kind == "init":
-                        place(s["items"], collect=self.init_entries)
-                    elif kind == "fini":
-                        place(s["items"], collect=self.fini_entries)
-                    else:
-                        place(s["items"], bss=(kind == "bss"))
+            secs = [s for o in self.objects for s in o["sections"].values() if s["kind"] == kind]
+            if kind in ("init", "fini"):
+                secs.sort(key=prio)         # stable: object order within a priority
+            for s in secs:
+                align(max(s["align"], 1))
+                if kind == "init":
+                    place(s["items"], collect=self.init_entries)
+                elif kind == "fini":
+                    place(s["items"], collect=self.fini_entries)
+                else:
+                    place(s["items"], bss=(kind == "bss"))
         # COMMON symbols (largest size wins), unless defined elsewhere.
         commons = {}
         for o in self.objects:
@@ -428,7 +515,7 @@ class Linker:
         # through the destructors to OBJECT_END.
         a.line("MOVE32_32 $r0, $r16")
         a.line("__lms_exit:")
-        for e in self.fini_entries:
+        for e in reversed(self.fini_entries):     # .fini_array runs backwards
             self.emit_call(a, e)
         # Stop the other VM threads ($tid = object id - 1 of this thread).
         for k in range(2, 2 + self.ntasks):
@@ -637,6 +724,9 @@ class Linker:
 
     # -- driver -------------------------------------------------------------
     def link(self):
+        self.drop_duplicate_groups()
+        if self.gc:
+            self.gc_sections()
         self.qualify()
         if self.tasks is None:
             # Task slots only when the program uses tasks (<ev3/task.h>).
@@ -764,6 +854,10 @@ def main(argv=None):
             opts["stack"] = parse_size(a.split("=", 1)[1])
         elif a.startswith("--heap="):
             opts["heap"] = parse_size(a.split("=", 1)[1])
+        elif a == "--gc-sections":
+            opts["gc"] = True
+        elif a == "--no-gc-sections":
+            opts["gc"] = False
         elif a.startswith("--tasks="):
             opts["tasks"] = int(a.split("=", 1)[1])
         elif a.startswith("--task-stack="):

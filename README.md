@@ -1,8 +1,8 @@
 # EV3-VM-GCC
 
-**A GCC C compiler, toolchain and debugger for the LEGO® MINDSTORMS® EV3 virtual machine.**
+**A GCC C/C++ compiler, toolchain and debugger for the LEGO® MINDSTORMS® EV3 virtual machine.**
 
-`lms-elf-gcc` compiles C straight to **LMS2012 bytecode**, the instruction set
+`lms-elf-gcc` and `lms-elf-g++` compile C and C++ straight to **LMS2012 bytecode**, the instruction set
 of the virtual machine inside the *stock* EV3 firmware. The output is an
 ordinary `.rbf` program: it shows up in the brick's file browser and runs next
 to programs made with the LEGO software. You don't need custom firmware, Linux
@@ -37,6 +37,9 @@ impactor download --run robot.rbf          # USB, Bluetooth or WiFi
 * **Full C (C17/C23 via GCC 15.2)** at all optimisation levels: recursion,
   function pointers, structs, `long long`, floats, varargs, `setjmp`, VLAs,
   `malloc`, and inline VM assembly.
+* **C++20 without exceptions and RTTI**: classes, virtual and multiple
+  inheritance, templates, lambdas, `constexpr`, RAII, global constructors and
+  destructors, thread-safe static locals, and `new`/`delete`.
 * **EV3 API** (`<ev3.h>`): motors, sensors, display, sound, buttons, LEDs,
   timers and battery. Each call compiles to a single firmware instruction.
 * **Parallel tasks** on the VM's own threads (`<ev3/task.h>`): each task
@@ -57,6 +60,7 @@ impactor download --run robot.rbf          # USB, Bluetooth or WiFi
 
 * [Installation](#installation)
 * [Writing programs](#writing-programs)
+* [C++](#c)
 * [Parallel tasks](#parallel-tasks)
 * [EV3 Impactor](#ev3-impactor-download-run-debug)
 * [How it works](#how-it-works)
@@ -83,8 +87,8 @@ export PATH=$PWD/install/bin:$PWD/bin:$PATH
 ```
 
 The build takes about 10–20 minutes. Afterwards `install/bin` contains
-`lms-elf-gcc` together with its assembler, linker, archiver, disassembler and
-simulator.
+`lms-elf-gcc`, `lms-elf-g++` and the assembler, linker, archiver,
+disassembler and simulator.
 
 For **USB** connections Impactor needs `hidapi`. `bin/impactor` uses this
 virtualenv automatically when it exists:
@@ -101,7 +105,7 @@ extra packages.
 ### Start a project
 
 ```sh
-impactor new myrobot
+impactor new myrobot              # or: impactor new --cpp myrobot
 cd myrobot
 make            # build/release/myrobot.rbf
 make sim        # run it in the simulator
@@ -110,7 +114,7 @@ make debug      # debug build: download, start and debug on the brick
 make simdebug   # the same debugger in the simulator
 ```
 
-Put sources in `src/` and headers in `include/`. On the brick the program
+Put sources (`*.c`, `*.cpp`) in `src/` and headers in `include/`. On the brick the program
 appears in the file browser under `myrobot`.
 
 ### The EV3 API
@@ -161,11 +165,59 @@ static inline int read_pct(int port)
 | `-mslot=N` | program slot the image runs in (default 1, the user slot) |
 | `-mtasks=N`, `-mtask-stack=SIZE` | parallel task slots (0–7; default 4 when `<ev3/task.h>` is used) and their stack size (default 4k) |
 | `-Wl,-Map=FILE` | linker map |
+| `-Wl,--no-gc-sections` | keep unused functions and data (by default each function and object gets its own section and the linker drops unreferenced ones, roughly halving typical images) |
 | `-g` (at link time) | also writes `IMAGE.rbf.dbg` (symbols and line table for the debugger) |
 
 `lms-elf-objdump prog.rbf` disassembles an image, `lms-elf-gcc -S` shows the
 generated LMS assembly, and `lms-elf-run [--trace] [--log] prog.rbf` runs it in
 the simulator.
+
+## C++
+
+```cpp
+#include <ev3.h>
+#include <algorithm>
+
+class Motor
+{
+  int ports_;
+public:
+  explicit Motor(int ports) : ports_(ports) {}
+  ~Motor() { motor_off(ports_); }          // stops when it goes out of scope
+  void speed(int s) { motor_on(ports_, std::clamp(s, -100, 100)); }
+};
+
+int main()
+{
+  Motor m(OUT_A);
+  while (!button_pressed(BUTTON_ENTER))
+    m.speed(color_reflected(IN_1) - 50);
+}
+```
+
+`lms-elf-g++` compiles C++ (default `-std=gnu++17`, `-std=c++20` works)
+with **`-fno-exceptions -fno-rtti` as the default**: there is no unwinder
+for the VM, and exceptions are not planned.
+
+What works:
+
+* the whole language apart from `throw`/`try`, `dynamic_cast` and `typeid`,
+  including multiple and virtual inheritance, templates, lambdas,
+  `constexpr`, pointers to members and `init_priority`
+* global constructors and destructors, which run on exit (`__cxa_atexit`), and
+  thread-safe static local initialisation (works with parallel tasks)
+* `new`/`delete` in all forms (array, sized, aligned, nothrow, placement)
+* inline functions, templates and vtables emitted in several files are kept
+  once (COMDAT / linkonce)
+* the C library and `<ev3.h>`, which are usable from C++ (`extern "C"`)
+
+The standard library is a freestanding subset written for this target:
+`<new>`, `<initializer_list>`, `<utility>`, `<type_traits>` (common traits),
+`<algorithm>` (`min`/`max`/`clamp`, `sort`, `find`, `count`, `fill`, `copy`,
+…), and the C wrappers `<cstdio>`, `<cstdlib>`, `<cstring>`, `<cstdint>`,
+`<cstddef>`, `<cmath>`, `<climits>`, `<cfloat>`, `<cctype>`, `<cassert>`,
+`<cstdarg>` and `<cinttypes>`. Containers, `std::string` and iostreams are
+not included.
 
 ## Parallel tasks
 
@@ -352,8 +404,9 @@ python3 tests/impactor/test_impactor.py        # protocol, emulator, debuggers, 
 build/venv/bin/python tests/hw_run.py          # compiler test suite on a connected brick
 ```
 
-* `tests/run.py` compiles every program in `tests/c/` natively and with
-  `lms-elf-gcc`, runs the image in the simulator, and compares the output.
+* `tests/run.py` compiles every program in `tests/c/` (C, C++ and
+  multi-file C++ tests) natively and with `lms-elf-gcc`/`lms-elf-g++`,
+  runs the image in the simulator, and compares the output.
 * `tests/hw_run.py` does the same on a real EV3, capturing the output through
   the debug stub.
 * `examples/hwtest` is an interactive self-test for a motor on port A and a
@@ -361,11 +414,11 @@ build/venv/bin/python tests/hw_run.py          # compiler test suite on a connec
   with tacho checks, sound, LCD graphics and a live reflected-light display.
 
 **Status:** verified on an EV3 with firmware V1.09H over USB. All 32 runs of
-the compiler test suite pass on the brick, including the parallel-task test,
-and so do the hardware self-test (medium motor and colour sensor), the tasks
-demo and the debugger features. Bluetooth and WiFi
-are implemented from the protocol specification but have not been tested on
-hardware yet.
+the C test suite pass on the brick, including the parallel-task test, and so
+do the hardware self-test (medium motor and colour sensor), the tasks demo
+and the debugger features. The C++ tests pass in the simulator; they have not
+been run on the brick yet. Bluetooth and WiFi are implemented from the
+protocol specification but have not been tested on hardware yet.
 
 ## Limitations
 
@@ -380,8 +433,9 @@ hardware yet.
   and Impactor start them (`-mslot=` overrides this).
 * The debugger reads symbols and line numbers, but not DWARF type or variable
   information: it prints globals, registers and memory, not locals by name.
-* No C++, no trampolines (taking the address of a nested function), no
-  exception unwinding.
+* C++ has no exceptions and no RTTI, and the standard library is a small
+  freestanding subset (see [C++](#c)).
+* No trampolines (taking the address of a nested function).
 * The simulator models the firmware services (motors, sensors, display,
   sound, timers) in simplified form.
 
@@ -394,8 +448,8 @@ hardware yet.
 | `tools/lmstools/` | assembler, linker, archiver, disassembler and VM simulator (pure Python) |
 | `tools/lmstools/impactor/` | EV3 Impactor: protocol, brick emulator, debugger, project template |
 | `bin/` | command wrappers (`impactor`, `lms-as`, `lms-ld`, `lms-run`, …) |
-| `runtime/` | `libgcc` replacement, C library, EV3 API headers, debug stub |
-| `examples/` | example programs (`hello`, `line_follower`, `drive_square`, `tasks`) and the `hwtest` hardware self-test project |
+| `runtime/` | `libgcc` replacement, C library, C++ ABI support and headers, EV3 API headers, debug stub |
+| `examples/` | example programs (`hello`, `line_follower`, `drive_square`, `tasks`, `robot.cpp`) and the `hwtest` hardware self-test project |
 | `tests/` | compiler, Impactor and on-hardware test suites |
 
 ## License

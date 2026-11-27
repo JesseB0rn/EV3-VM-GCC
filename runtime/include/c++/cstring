@@ -1,0 +1,10 @@
+#pragma once
+// <cstring> for lms-elf-g++.
+#pragma GCC system_header
+#include <string.h>
+namespace std
+{
+  using ::memcpy; using ::memmove; using ::memset; using ::memcmp; using ::memchr;
+  using ::strlen; using ::strcpy; using ::strncpy; using ::strcat; using ::strncat;
+  using ::strcmp; using ::strncmp; using ::strchr; using ::strrchr; using ::strstr;
+}

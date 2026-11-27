@@ -4,6 +4,9 @@
 
 #include <lms.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 /* Battery voltage in volts.  */
 LMS_INLINE float
 battery_voltage (void)
@@ -44,5 +47,9 @@ set_volume (int volume)
 {
   __asm__ volatile ("INFO SET_VOLUME, %0" :: "r" (volume));
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _EV3_SYSTEM_H */

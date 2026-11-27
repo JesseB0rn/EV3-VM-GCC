@@ -4,6 +4,9 @@
 
 #include <lms.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 #define BUTTON_NONE  0
 #define BUTTON_UP    1
 #define BUTTON_ENTER 2
@@ -76,5 +79,9 @@ led_set (int pattern)
 {
   __asm__ volatile ("UI_WRITE LED, %0" :: "r" (pattern));
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _EV3_BUTTON_H */

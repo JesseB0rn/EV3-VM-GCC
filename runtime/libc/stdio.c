@@ -60,7 +60,8 @@ fflush (FILE *f)
 
 extern void __lms_dbg_exit (void) __attribute__ ((weak));
 
-static void __attribute__ ((destructor))
+/* Priority 101: after all other destructors (C++ global objects).  */
+static void __attribute__ ((destructor (101)))
 flush_at_exit (void)
 {
   fflush (stdout);

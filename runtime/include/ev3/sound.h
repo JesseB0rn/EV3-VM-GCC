@@ -4,6 +4,9 @@
 
 #include <lms.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 /* Play a tone: VOLUME 0..100, FREQ Hz, DURATION ms.  */
 LMS_INLINE void
 sound_tone (int volume, int freq, int ms)
@@ -47,5 +50,9 @@ sound_wait (void)
 {
   __asm__ volatile ("SOUND_READY" ::: "memory");
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _EV3_SOUND_H */

@@ -196,7 +196,7 @@ def cmd_sim(brick, a):
 
 
 def cmd_new(brick, a):
-    path = template.create(a.directory, a.name)
+    path = template.create(a.directory, a.name, cpp=a.cpp)
     print("created project %s" % path)
     print("  cd %s && make && make sim" % a.directory)
 
@@ -276,6 +276,7 @@ def main(argv=None):
     p = sub.add_parser("new", help="create a project from the template")
     p.add_argument("directory")
     p.add_argument("--name", help="project name (default: directory name)")
+    p.add_argument("--cpp", action="store_true", help="C++ project (src/main.cpp)")
     p.set_defaults(fn=cmd_new, local=True)
 
     a = ap.parse_args(argv)

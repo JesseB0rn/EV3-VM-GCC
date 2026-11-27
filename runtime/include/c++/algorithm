@@ -1,0 +1,60 @@
+// <algorithm> (subset) for lms-elf-g++.
+#ifndef _LMS_ALGORITHM
+#define _LMS_ALGORITHM
+#pragma GCC system_header
+#include <utility>
+#include <initializer_list>
+
+namespace std
+{
+  template <class T> constexpr const T &min (const T &a, const T &b) { return b < a ? b : a; }
+  template <class T> constexpr const T &max (const T &a, const T &b) { return a < b ? b : a; }
+  template <class T, class C> constexpr const T &min (const T &a, const T &b, C less) { return less (b, a) ? b : a; }
+  template <class T, class C> constexpr const T &max (const T &a, const T &b, C less) { return less (a, b) ? b : a; }
+  template <class T> constexpr T min (initializer_list<T> il)
+  { const T *m = il.begin (); for (const T *p = il.begin (); p != il.end (); ++p) if (*p < *m) m = p; return *m; }
+  template <class T> constexpr T max (initializer_list<T> il)
+  { const T *m = il.begin (); for (const T *p = il.begin (); p != il.end (); ++p) if (*m < *p) m = p; return *m; }
+  template <class T> constexpr const T &clamp (const T &v, const T &lo, const T &hi)
+  { return v < lo ? lo : hi < v ? hi : v; }
+
+  template <class I, class T> constexpr void fill (I first, I last, const T &v) { for (; first != last; ++first) *first = v; }
+  template <class I, class N, class T> constexpr I fill_n (I first, N n, const T &v) { for (; n > 0; --n, ++first) *first = v; return first; }
+  template <class I, class O> constexpr O copy (I first, I last, O out) { for (; first != last; ++first, ++out) *out = *first; return out; }
+  template <class I, class N, class O> constexpr O copy_n (I first, N n, O out) { for (; n > 0; --n, ++first, ++out) *out = *first; return out; }
+  template <class I, class T> constexpr I find (I first, I last, const T &v) { for (; first != last; ++first) if (*first == v) break; return first; }
+  template <class I, class P> constexpr I find_if (I first, I last, P p) { for (; first != last; ++first) if (p (*first)) break; return first; }
+  template <class I, class T> constexpr int count (I first, I last, const T &v) { int n = 0; for (; first != last; ++first) n += *first == v; return n; }
+  template <class I, class P> constexpr int count_if (I first, I last, P p) { int n = 0; for (; first != last; ++first) n += bool (p (*first)); return n; }
+  template <class I, class P> constexpr bool all_of (I first, I last, P p) { return find_if (first, last, [&] (auto &&x) { return !p (x); }) == last; }
+  template <class I, class P> constexpr bool any_of (I first, I last, P p) { return find_if (first, last, p) != last; }
+  template <class I, class P> constexpr bool none_of (I first, I last, P p) { return find_if (first, last, p) == last; }
+  template <class I, class F> constexpr F for_each (I first, I last, F f) { for (; first != last; ++first) f (*first); return f; }
+  template <class I1, class I2> constexpr bool equal (I1 a, I1 ae, I2 b) { for (; a != ae; ++a, ++b) if (!(*a == *b)) return false; return true; }
+  template <class I> constexpr void reverse (I first, I last) { while (first != last && first != --last) { swap (*first, *last); ++first; } }
+
+  // Heap sort: O(n log n), no recursion, no extra memory.
+  template <class I, class C> constexpr void __sift (I a, int start, int end, C less)
+  {
+    int root = start;
+    while (2 * root + 1 <= end)
+      {
+	int child = 2 * root + 1, sw = root;
+	if (less (a[sw], a[child])) sw = child;
+	if (child + 1 <= end && less (a[sw], a[child + 1])) sw = child + 1;
+	if (sw == root) return;
+	swap (a[root], a[sw]);
+	root = sw;
+      }
+  }
+  template <class I, class C> constexpr void sort (I first, I last, C less)
+  {
+    int n = int (last - first);
+    for (int s = (n - 2) / 2; s >= 0; --s) __sift (first, s, n - 1, less);
+    for (int e = n - 1; e > 0; --e) { swap (first[0], first[e]); __sift (first, 0, e - 1, less); }
+  }
+  template <class I> constexpr void sort (I first, I last)
+  { sort (first, last, [] (const auto &a, const auto &b) { return a < b; }); }
+}
+
+#endif

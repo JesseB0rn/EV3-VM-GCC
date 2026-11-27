@@ -4,6 +4,9 @@
 #ifndef _MATH_H
 #define _MATH_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 #define M_PI 3.14159265358979323846
 #define M_E 2.7182818284590452354
 #define HUGE_VALF __builtin_huge_valf ()
@@ -64,4 +67,8 @@ double fmin (double, double);
 double fmax (double, double);
 double copysign (double, double);
 double ldexp (double, int);
+#ifdef __cplusplus
+}
+#endif
+
 #endif

@@ -1,0 +1,34 @@
+// <initializer_list> (the layout is fixed by the compiler).
+#ifndef _LMS_INITIALIZER_LIST
+#define _LMS_INITIALIZER_LIST
+#pragma GCC system_header
+#include <cstddef>
+
+namespace std
+{
+  template <class E>
+  class initializer_list
+  {
+    const E *array_;
+    size_t len_;
+    constexpr initializer_list (const E *a, size_t l) : array_ (a), len_ (l) {}
+
+  public:
+    typedef E value_type;
+    typedef const E &reference;
+    typedef const E &const_reference;
+    typedef size_t size_type;
+    typedef const E *iterator;
+    typedef const E *const_iterator;
+
+    constexpr initializer_list () noexcept : array_ (nullptr), len_ (0) {}
+    constexpr size_t size () const noexcept { return len_; }
+    constexpr const E *begin () const noexcept { return array_; }
+    constexpr const E *end () const noexcept { return array_ + len_; }
+  };
+
+  template <class E> constexpr const E *begin (initializer_list<E> il) noexcept { return il.begin (); }
+  template <class E> constexpr const E *end (initializer_list<E> il) noexcept { return il.end (); }
+}
+
+#endif

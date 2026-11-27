@@ -1,0 +1,31 @@
+#pragma once
+// <cmath> for lms-elf-g++.  double and float are both IEEE single
+// precision on the LMS VM, but they are distinct types for overloading.
+#pragma GCC system_header
+#include <math.h>
+namespace std
+{
+#define _LMS_MATH1(f) using ::f; inline float f (float x) { return ::f##f (x); }
+#define _LMS_MATH2(f) using ::f; inline float f (float x, float y) { return ::f##f (x, y); }
+  _LMS_MATH1 (sqrt) _LMS_MATH1 (fabs) _LMS_MATH1 (floor) _LMS_MATH1 (ceil)
+  _LMS_MATH1 (round) _LMS_MATH1 (trunc) _LMS_MATH1 (exp) _LMS_MATH1 (log)
+  _LMS_MATH1 (log10) _LMS_MATH1 (log2) _LMS_MATH1 (sin) _LMS_MATH1 (cos)
+  _LMS_MATH1 (tan) _LMS_MATH1 (asin) _LMS_MATH1 (acos) _LMS_MATH1 (atan)
+  _LMS_MATH2 (fmod) _LMS_MATH2 (pow) _LMS_MATH2 (atan2) _LMS_MATH2 (hypot)
+  _LMS_MATH2 (fmin) _LMS_MATH2 (fmax) _LMS_MATH2 (copysign)
+#undef _LMS_MATH1
+#undef _LMS_MATH2
+  inline float abs (float x) { return ::fabsf (x); }
+  inline double abs (double x) { return ::fabs (x); }
+}
+#undef isnan
+#undef isinf
+#undef isfinite
+#undef signbit
+namespace std
+{
+  template <class T> constexpr bool isnan (T x) { return __builtin_isnan (x); }
+  template <class T> constexpr bool isinf (T x) { return __builtin_isinf (x); }
+  template <class T> constexpr bool isfinite (T x) { return __builtin_isfinite (x); }
+  template <class T> constexpr bool signbit (T x) { return __builtin_signbit (x); }
+}

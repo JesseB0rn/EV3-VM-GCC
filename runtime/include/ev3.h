@@ -13,4 +13,11 @@
 #include <ev3/timer.h>
 #include <ev3/system.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+#ifdef __cplusplus
+}
+#endif
+
 #endif /* _EV3_H */

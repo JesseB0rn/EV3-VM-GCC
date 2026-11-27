@@ -15,8 +15,46 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GCC = os.path.join(ROOT, "install", "bin", "lms-elf-gcc")
+GXX = os.path.join(ROOT, "install", "bin", "lms-elf-g++")
+CXXFLAGS = ["-std=c++20", "-fno-exceptions", "-fno-rtti"]
 RUN = os.path.join(ROOT, "bin", "lms-run")
 TESTS = os.path.join(ROOT, "tests", "c")
+
+
+def test_names():
+    """Tests: NAME.c, NAME.cpp, or a directory NAME/ of sources."""
+    out = []
+    for f in sorted(os.listdir(TESTS)):
+        p = os.path.join(TESTS, f)
+        if f.endswith((".c", ".cpp")) or (os.path.isdir(p) and not f.startswith(".")):
+            out.append(os.path.splitext(f)[0])
+    return out
+
+
+def sources(name):
+    """-> (list of source files, is C++)"""
+    d = os.path.join(TESTS, name)
+    if os.path.isdir(d):
+        srcs = sorted(os.path.join(d, f) for f in os.listdir(d) if f.endswith((".c", ".cpp")))
+    elif os.path.exists(d + ".cpp"):
+        srcs = [d + ".cpp"]
+    else:
+        srcs = [d + ".c"]
+    return srcs, any(s.endswith(".cpp") for s in srcs)
+
+
+def host_compile(name, out):
+    srcs, cxx = sources(name)
+    cmd = (["c++"] + CXXFLAGS if cxx else ["cc"]) + ["-O1", "-w", "-o", out] + srcs + ["-lm"]
+    return subprocess.run(cmd, capture_output=True, text=True)
+
+
+def lms_compile(name, opt, out, extra=()):
+    srcs, cxx = sources(name)
+    env_flags = os.environ.get("LMS_TEST_FLAGS", "").split()
+    cmd = (([GXX] + CXXFLAGS if cxx else [GCC]) + ["-O" + opt, "-Wall"] + env_flags + list(extra)
+           + ["-o", out] + srcs)
+    return subprocess.run(cmd, capture_output=True, text=True)
 
 
 def sh(cmd, **kw):
@@ -31,12 +69,11 @@ def main():
     ap.add_argument("-v", action="store_true")
     a = ap.parse_args()
     opts = a.opts or ["0", "1", "2", "s"]
-    names = a.tests or sorted(f[:-2] for f in os.listdir(TESTS) if f.endswith(".c"))
+    names = a.tests or test_names()
     tmp = tempfile.mkdtemp(prefix="lmstest")
     failed = 0
     total = 0
     for name in names:
-        src = os.path.join(TESTS, name + ".c")
         exp_file = os.path.join(TESTS, name + ".expected")
         if os.path.exists(exp_file):
             lines = open(exp_file).read()
@@ -47,7 +84,7 @@ def main():
             expected = (lines, exp_rc)
         else:
             host = os.path.join(tmp, name + ".host")
-            r = sh(["cc", "-O1", "-w", "-o", host, src, "-lm"])
+            r = host_compile(name, host)
             if r.returncode:
                 print("HOST BUILD FAILED %s\n%s" % (name, r.stderr))
                 failed += 1
@@ -57,7 +94,7 @@ def main():
         for o in opts:
             total += 1
             img = os.path.join(tmp, "%s.O%s.rbf" % (name, o))
-            r = sh([GCC, "-O" + o, "-Wall", "-o", img, src])
+            r = lms_compile(name, o, img)
             tag = "%-12s -O%s" % (name, o)
             if r.returncode:
                 print("FAIL %s: compile error\n%s" % (tag, r.stderr))

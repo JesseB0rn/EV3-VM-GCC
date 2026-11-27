@@ -2,7 +2,7 @@
 # Build the lms-elf cross compiler (GCC C front end + LMS backend) and the
 # runtime libraries.  Usage: scripts/build-toolchain.sh [--jobs N] [--no-runtime]
 #
-# Result: install/bin/lms-elf-gcc and friends.
+# Result: install/bin/lms-elf-gcc, lms-elf-g++ and friends.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -49,6 +49,8 @@ awk '/^moxie-\*-elf\)/ && !done {
        print "\ttm_file=\"elfos.h newlib-stdint.h ${tm_file}\""
        print "\tuse_gcc_stdint=provide"
        print "\ttarget_has_targetm_common=no"
+       print "\tdefault_use_cxa_atexit=yes"
+       print "\tgcc_cv_initfini_array=yes"
        print "\t;;"
        done = 1 }
      { print }' "$SRC/gcc/config.gcc.pristine" > "$SRC/gcc/config.gcc"
@@ -79,7 +81,7 @@ if [ ! -f "$OBJ/Makefile" ]; then
   echo ">>> configuring"
   (cd "$OBJ" && "$SRC/configure" \
       --target=$TARGET --prefix="$PREFIX" \
-      --enable-languages=c \
+      --enable-languages=c,c++ \
       --with-as="$PREFIX/bin/$TARGET-as" --with-ld="$PREFIX/bin/$TARGET-ld" \
       --without-headers --with-newlib \
       --disable-nls --disable-shared --disable-threads --disable-multilib \

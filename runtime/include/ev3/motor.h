@@ -7,6 +7,9 @@
 
 #include <lms.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 #define OUT_A   0x01
 #define OUT_B   0x02
 #define OUT_C   0x04
@@ -182,5 +185,9 @@ motor_time_sync (int ports, int speed, int turn, int ms, int brake)
 		    :: "r" (ports), "r" (speed), "r" (turn), "r" (ms),
 		       "r" (brake));
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _EV3_MOTOR_H */

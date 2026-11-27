@@ -22,10 +22,13 @@ IMPACTOR  ?= @IMPACTOR@
 CONN      ?=
 
 CC        := $(TOOLCHAIN)lms-elf-gcc
+CXX       := $(TOOLCHAIN)lms-elf-g++
 OBJDUMP   := $(TOOLCHAIN)lms-elf-objdump
 
 SRCDIR    := src
 CFLAGS    := -g -Wall -Wextra -Iinclude
+# C++: no exceptions / RTTI (the default for lms-elf-g++)
+CXXFLAGS_EXTRA := -std=gnu++20
 LDFLAGS   := -g -mstack=16k -mheap=32k
 LDLIBS    :=
 
@@ -38,8 +41,10 @@ BUILD     := build/release
 CFLAGS    += -O2
 endif
 
-SRCS      := $(wildcard $(SRCDIR)/*.c)
-OBJS      := $(SRCS:$(SRCDIR)/%.c=$(BUILD)/%.o)
+CSRCS     := $(wildcard $(SRCDIR)/*.c)
+CXXSRCS   := $(wildcard $(SRCDIR)/*.cpp)
+OBJS      := $(CSRCS:$(SRCDIR)/%.c=$(BUILD)/%.o) $(CXXSRCS:$(SRCDIR)/%.cpp=$(BUILD)/%.o)
+LINK      := $(if $(CXXSRCS),$(CXX),$(CC))
 IMAGE     := $(BUILD)/$(PROJECT).rbf
 
 all: $(IMAGE)
@@ -47,8 +52,11 @@ all: $(IMAGE)
 $(BUILD)/%.o: $(SRCDIR)/%.c | $(BUILD)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
+$(BUILD)/%.o: $(SRCDIR)/%.cpp | $(BUILD)
+	$(CXX) $(CFLAGS) $(CXXFLAGS_EXTRA) -MMD -MP -c $< -o $@
+
 $(IMAGE): $(OBJS)
-	$(CC) $(LDFLAGS) $(OBJS) $(LDLIBS) -o $@
+	$(LINK) $(LDFLAGS) $(OBJS) $(LDLIBS) -o $@
 	@echo "built $@ ($$(wc -c < $@) bytes)"
 
 $(BUILD):
@@ -128,6 +136,65 @@ int main(void)
 }
 """
 
+MAIN_CPP = r"""// @NAME@ - EV3 program in C++.
+#include <ev3.h>
+#include <cstdio>
+#ifdef EV3_DEBUG
+#include <ev3/debug.h>
+#endif
+
+class Led
+{
+public:
+  explicit Led(int pattern) { led_set(pattern); }
+  ~Led() { led_set(LED_GREEN); }            // restored when main returns
+};
+
+class Screen
+{
+  const char *title_;
+
+public:
+  explicit Screen(const char *title) : title_(title) {}
+
+  void show(int round) const
+  {
+    lcd_clear();
+    lcd_select_font(FONT_LARGE);
+    lcd_text(LCD_BLACK, 10, 20, title_);
+    lcd_select_font(FONT_NORMAL);
+    lcd_printf(10, 70, "count %d", round);
+    lcd_printf(10, 85, "battery %d%%", battery_level());
+    lcd_update();
+  }
+};
+
+template <int Base, int Step>
+struct Scale
+{
+  static constexpr int note(int i) { return Base + Step * i; }
+};
+
+int main()
+{
+  Led led(LED_GREEN_PULSE);
+  Screen screen("@NAME@");
+  std::printf("@NAME@ started\n");
+  for (int round = 0; round < 5; round++)
+    {
+      screen.show(round);
+#ifdef EV3_DEBUG
+      if (round == 2)
+        dbg_break(round);                   // halts here under "make debug"
+#endif
+      sound_tone(20, Scale<440, 110>::note(round), 100);
+      wait_ms(500);
+    }
+  std::printf("done after 5 rounds\n");
+  return 0;
+}
+"""
+
 README = r"""# @NAME@
 
 An EV3 program in C, built with lms-elf-gcc (LMSVM-GCC).
@@ -138,13 +205,14 @@ An EV3 program in C, built with lms-elf-gcc (LMSVM-GCC).
     make run        # copy to the brick and start (USB; CONN="--bt DEV" / "--wifi")
     make debug      # debug on the brick (dbg_break, function breakpoints, console)
 
-Sources go into src/, headers into include/.  The EV3 API is in <ev3.h>.
+Sources (`*.c` and `*.cpp`) go into src/, headers into include/.  The EV3
+API is in <ev3.h>.  C++ is compiled without exceptions and RTTI.
 """
 
 GITIGNORE = "build/\n"
 
 
-def create(directory, name=None):
+def create(directory, name=None, cpp=False):
     name = name or os.path.basename(os.path.abspath(directory))
     if not re.match(r"^[A-Za-z0-9_-]+$", name):
         raise ValueError("project name must be letters, digits, _ or -: %r" % name)
@@ -158,8 +226,11 @@ def create(directory, name=None):
                        .replace("@IMPACTOR@", impactor))
     os.makedirs(os.path.join(directory, "src"), exist_ok=True)
     os.makedirs(os.path.join(directory, "include"), exist_ok=True)
-    files = {"Makefile": MAKEFILE, "src/main.c": MAIN_C, "README.md": README,
-             ".gitignore": GITIGNORE}
+    files = {"Makefile": MAKEFILE, "README.md": README, ".gitignore": GITIGNORE}
+    if cpp:
+        files["src/main.cpp"] = MAIN_CPP
+    else:
+        files["src/main.c"] = MAIN_C
     for rel, text in files.items():
         with open(os.path.join(directory, rel), "w") as f:
             f.write(subst(text))

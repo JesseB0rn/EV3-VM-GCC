@@ -1,0 +1,46 @@
+// <utility> (subset) for lms-elf-g++.
+#ifndef _LMS_UTILITY
+#define _LMS_UTILITY
+#pragma GCC system_header
+#include <type_traits>
+#include <initializer_list>
+
+namespace std
+{
+  template <class T>
+  constexpr remove_reference_t<T> &&move (T &&t) noexcept
+  { return static_cast<remove_reference_t<T> &&> (t); }
+
+  template <class T>
+  constexpr T &&forward (remove_reference_t<T> &t) noexcept { return static_cast<T &&> (t); }
+  template <class T>
+  constexpr T &&forward (remove_reference_t<T> &&t) noexcept { return static_cast<T &&> (t); }
+
+  template <class T>
+  constexpr void swap (T &a, T &b) noexcept
+  {
+    T tmp = std::move (a);
+    a = std::move (b);
+    b = std::move (tmp);
+  }
+
+  template <class T, class U = T>
+  constexpr T exchange (T &obj, U &&v)
+  {
+    T old = std::move (obj);
+    obj = std::forward<U> (v);
+    return old;
+  }
+
+  template <class T> add_rvalue_reference_t<T> declval () noexcept;
+
+  template <class T1, class T2>
+  struct pair
+  {
+    T1 first;
+    T2 second;
+  };
+
+}
+
+#endif

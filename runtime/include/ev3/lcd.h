@@ -6,6 +6,9 @@
 
 #include <lms.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 #define LCD_WIDTH  178
 #define LCD_HEIGHT 128
 
@@ -129,5 +132,9 @@ lcd_value (int color, int x, int y, float value, int figures, int decimals)
 void lcd_printf (int x, int y, const char *fmt, ...)
   __attribute__ ((format (printf, 3, 4)));
 void lcd_puts_line (int line, const char *s);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _EV3_LCD_H */

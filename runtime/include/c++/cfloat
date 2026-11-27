@@ -1,0 +1,4 @@
+#pragma once
+// <cfloat> for lms-elf-g++.
+#pragma GCC system_header
+#include <float.h>

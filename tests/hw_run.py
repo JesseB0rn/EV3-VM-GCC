@@ -18,6 +18,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 from lmstools.impactor import ev3com                      # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+from run import test_names, host_compile, lms_compile      # noqa: E402
 from lmstools.impactor.debugger import Debugger, DebugInfo, BrickTarget  # noqa: E402
 
 GCC = os.path.join(ROOT, "install", "bin", "lms-elf-gcc")
@@ -49,11 +51,10 @@ def main():
     ap.add_argument("-O", dest="opts", action="append")
     a = ap.parse_args()
     brick = ev3com.connect(bt=a.bt, wifi=a.wifi)
-    names = a.tests or sorted(f[:-2] for f in os.listdir(TESTS) if f.endswith(".c"))
+    names = a.tests or test_names()
     tmp = tempfile.mkdtemp(prefix="lmshw")
     failed = total = 0
     for name in names:
-        src = os.path.join(TESTS, name + ".c")
         exp_file = os.path.join(TESTS, name + ".expected")
         if os.path.exists(exp_file):
             expected = open(exp_file).read()
@@ -61,12 +62,12 @@ def main():
                 expected = expected.split("\n", 1)[1]
         else:
             host = os.path.join(tmp, name)
-            subprocess.check_call(["cc", "-O1", "-w", "-o", host, src, "-lm"])
+            host_compile(name, host).check_returncode()
             expected = subprocess.run([host], capture_output=True, text=True).stdout
         for o in a.opts or ["0", "1", "2", "s"]:
             total += 1
             img = os.path.join(tmp, "%s-O%s.rbf" % (name, o))
-            subprocess.check_call([GCC, "-O" + o, "-g", "-u", "__lms_debug", src, "-o", img])
+            lms_compile(name, o, img, ["-g", "-u", "__lms_debug"]).check_returncode()
             got, secs = run_on_brick(brick, img)
             ok = got == expected
             failed += not ok

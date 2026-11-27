@@ -18,12 +18,17 @@ runtime:
 test:
 	python3 tests/run.py
 
-EXAMPLES := $(patsubst examples/%.c,build/examples/%.rbf,$(wildcard examples/*.c))
+EXAMPLES := $(patsubst examples/%.c,build/examples/%.rbf,$(wildcard examples/*.c)) \
+            $(patsubst examples/%.cpp,build/examples/%.rbf,$(wildcard examples/*.cpp))
 
 examples: $(EXAMPLES)
 
 build/examples/%.rbf: examples/%.c
 	@mkdir -p build/examples
 	$(PREFIX)/bin/lms-elf-gcc -O2 -Wall $< -o $@
+
+build/examples/%.rbf: examples/%.cpp
+	@mkdir -p build/examples
+	$(PREFIX)/bin/lms-elf-g++ -O2 -Wall -std=gnu++20 $< -o $@
 
 .PHONY: all toolchain gcc runtime test examples

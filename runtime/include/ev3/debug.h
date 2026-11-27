@@ -17,6 +17,9 @@
 #ifndef _EV3_DEBUG_H
 #define _EV3_DEBUG_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 #define LMS_DEBUG_MAGIC 0x43504d49u	/* "IMPC" */
 #define LMS_DEBUG_LOG   1024
 
@@ -70,5 +73,9 @@ dbg_attached (void)
 
 /* Wait up to MS milliseconds for a debugger to attach.  */
 int dbg_wait_host (int ms) __attribute__ ((no_instrument_function));
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _EV3_DEBUG_H */

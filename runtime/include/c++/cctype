@@ -1,0 +1,4 @@
+#pragma once
+// <cctype> for lms-elf-g++.
+#pragma GCC system_header
+#include <ctype.h>

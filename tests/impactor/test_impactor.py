@@ -214,6 +214,20 @@ class CliTest(unittest.TestCase):
         r = subprocess.run([IMPACTOR, "--emulator", "info"], capture_output=True, text=True)
         self.assertIn("V1.10E-emu", r.stdout)
 
+    def test_cpp_template(self):
+        proj = os.path.join(TMP, "cxxbot")
+        subprocess.check_call([IMPACTOR, "new", "--cpp", proj], stdout=subprocess.DEVNULL)
+        subprocess.check_call(["make", "-s", "-C", proj], stdout=subprocess.DEVNULL)
+        r = subprocess.run(["make", "-s", "-C", proj, "sim"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("done after 5 rounds", r.stdout)
+        img = os.path.join(proj, "build", "release", "cxxbot.rbf")
+        from lmstools.vm import VM
+        vm = VM(open(img, "rb").read(), stdout=io.StringIO())
+        vm.run()
+        leds = [e for e in vm.log if e[:2] == ("UI_WRITE", "LED")]
+        self.assertTrue(leds)               # constructor and destructor ran
+
 
 if __name__ == "__main__":
     unittest.main()

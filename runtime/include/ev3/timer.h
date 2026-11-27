@@ -4,6 +4,9 @@
 
 #include <lms.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 /* Sleep for MS milliseconds (other VM threads keep running).  */
 LMS_INLINE void
 wait_ms (int ms)
@@ -30,5 +33,9 @@ timer_us (void)
   __asm__ volatile ("TIMER_READ_US %0" : "=r" (t));
   return t;
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _EV3_TIMER_H */

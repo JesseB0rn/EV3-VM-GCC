@@ -32,6 +32,7 @@
 #include "memmodel.h"
 #include "tm_p.h"
 #include "opts.h"
+#include "langhooks.h"
 #include "regs.h"
 #include "emit-rtl.h"
 #include "diagnostic-core.h"
@@ -75,6 +76,21 @@ lms_option_override (void)
   /* No unwind tables: there is no unwinder for the VM.  */
   flag_asynchronous_unwind_tables = 0;
   flag_unwind_tables = 0;
+  /* One section per function / object, so the linker's default
+     --gc-sections can drop everything unused (images shrink a lot).  */
+  if (!OPTION_SET_P (flag_function_sections))
+    flag_function_sections = 1;
+  if (!OPTION_SET_P (flag_data_sections))
+    flag_data_sections = 1;
+  /* C++: no exception support (there is no unwinder for the VM) and no
+     RTTI runtime; both stay available if requested explicitly.  */
+  if (lang_GNU_CXX ())
+    {
+      if (!OPTION_SET_P (flag_exceptions))
+	flag_exceptions = 0;
+      if (!OPTION_SET_P (flag_rtti))
+	flag_rtti = 0;
+    }
   /* The assembler supports .loc but not location views.  */
   if (!OPTION_SET_P (debug_variable_location_views))
     {

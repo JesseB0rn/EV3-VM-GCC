@@ -20,6 +20,9 @@
 #ifndef _LMS_H
 #define _LMS_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 #define LMS_SCRATCH_SIZE 256
 
 /* Template fragment: copy the C string at operand OP (a register holding a
@@ -54,5 +57,9 @@ lms_print_int (int v)
 {
   __asm__ volatile ("UI_WRITE VALUE32, %0" :: "r" (v));
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _LMS_H */

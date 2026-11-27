@@ -1,0 +1,46 @@
+// <new> for lms-elf-g++ (freestanding subset).
+#ifndef _LMS_NEW
+#define _LMS_NEW
+#pragma GCC system_header
+#include <cstddef>
+
+namespace std
+{
+  struct nothrow_t { explicit nothrow_t () = default; };
+  extern const nothrow_t nothrow;
+  enum class align_val_t : size_t {};
+  using new_handler = void (*) ();
+
+  template <typename T>
+  [[nodiscard]] constexpr T *launder (T *p) noexcept { return __builtin_launder (p); }
+
+  inline constexpr size_t hardware_destructive_interference_size = 32;
+  inline constexpr size_t hardware_constructive_interference_size = 32;
+}
+
+[[nodiscard]] void *operator new (std::size_t);
+[[nodiscard]] void *operator new[] (std::size_t);
+[[nodiscard]] void *operator new (std::size_t, const std::nothrow_t &) noexcept;
+[[nodiscard]] void *operator new[] (std::size_t, const std::nothrow_t &) noexcept;
+[[nodiscard]] void *operator new (std::size_t, std::align_val_t);
+[[nodiscard]] void *operator new[] (std::size_t, std::align_val_t);
+[[nodiscard]] void *operator new (std::size_t, std::align_val_t, const std::nothrow_t &) noexcept;
+[[nodiscard]] void *operator new[] (std::size_t, std::align_val_t, const std::nothrow_t &) noexcept;
+void operator delete (void *) noexcept;
+void operator delete[] (void *) noexcept;
+void operator delete (void *, std::size_t) noexcept;
+void operator delete[] (void *, std::size_t) noexcept;
+void operator delete (void *, const std::nothrow_t &) noexcept;
+void operator delete[] (void *, const std::nothrow_t &) noexcept;
+void operator delete (void *, std::align_val_t) noexcept;
+void operator delete[] (void *, std::align_val_t) noexcept;
+void operator delete (void *, std::size_t, std::align_val_t) noexcept;
+void operator delete[] (void *, std::size_t, std::align_val_t) noexcept;
+
+// placement new
+[[nodiscard]] inline void *operator new (std::size_t, void *p) noexcept { return p; }
+[[nodiscard]] inline void *operator new[] (std::size_t, void *p) noexcept { return p; }
+inline void operator delete (void *, void *) noexcept {}
+inline void operator delete[] (void *, void *) noexcept {}
+
+#endif

@@ -1,0 +1,12 @@
+#pragma once
+// <cstddef> for lms-elf-g++.
+#pragma GCC system_header
+#include <stddef.h>
+namespace std
+{
+  using ::size_t;
+  using ::ptrdiff_t;
+  typedef decltype (nullptr) nullptr_t;
+  typedef long double max_align_t;
+  enum class byte : unsigned char {};
+}

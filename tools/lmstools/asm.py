@@ -358,7 +358,26 @@ def expand_params(opname, operands, lineno):
 # Assembler proper
 # ---------------------------------------------------------------------------
 
+LINKONCE_KINDS = {"t": ".text", "r": ".rodata", "d": ".data", "b": ".bss",
+                  "s": ".sdata", "sb": ".sbss", "td": ".tdata", "tb": ".tbss",
+                  "d.rel.ro": ".data", "d.rel.ro.local": ".data"}
+
+
+def linkonce_base(name):
+    """.gnu.linkonce.t.foo -> .text (C++ vague linkage, legacy form)."""
+    if not name.startswith(".gnu.linkonce."):
+        return None
+    rest = name[len(".gnu.linkonce."):]
+    for k in sorted(LINKONCE_KINDS, key=len, reverse=True):
+        if rest.startswith(k + "."):
+            return LINKONCE_KINDS[k]
+    return ".data"
+
+
 def section_kind(name):
+    base = linkonce_base(name)
+    if base:
+        name = base
     if name.startswith(".text"):
         return "code"
     if name.startswith((".bss", ".sbss", ".tbss")):
@@ -399,12 +418,17 @@ class Assembler:
     def err(self, msg):
         raise AsmError("%s:%d: %s" % (self.filename, self.lineno, msg))
 
-    def switch(self, name):
+    def switch(self, name, group=None):
+        """Select section NAME; sections of a COMDAT GROUP are kept apart
+        (key "name\x00group") so the linker can drop duplicate groups."""
+        key = name + "\x00" + group if group else name
         self.prev = self.cur
-        self.cur = name
+        self.cur = key
         kind = section_kind(name)
-        if name not in self.sections:
-            self.sections[name] = {"kind": kind, "align": 1, "items": []}
+        if key not in self.sections:
+            self.sections[key] = {"kind": kind, "align": 1, "items": [], "name": name}
+            if group:
+                self.sections[key]["group"] = group
 
     @property
     def sec(self):
@@ -524,7 +548,19 @@ class Assembler:
         if d in (".text", ".data", ".bss"):
             self.switch(d)
         elif d == ".section" or d == ".pushsection":
-            self.switch(split_operands(A)[0].strip().strip('"'))
+            parts = [p.strip() for p in split_operands(A)]
+            name = parts[0].strip('"')
+            group = None
+            flags = parts[1].strip('"') if len(parts) > 1 else ""
+            if "G" in flags:
+                # .section name,"flagsG",@type[,entsize],group[,comdat]
+                gi = 4 if "M" in flags else 3
+                if len(parts) > gi:
+                    group = parts[gi]
+            if group is None and linkonce_base(name):
+                # .gnu.linkonce sections: one copy per name survives
+                group = name
+            self.switch(name, group)
         elif d == ".previous" or d == ".popsection":
             if self.prev:
                 self.switch(self.prev)

@@ -1,0 +1,4 @@
+#pragma once
+// <cinttypes> for lms-elf-g++.
+#pragma GCC system_header
+#include <inttypes.h>

@@ -2,6 +2,9 @@
 #define _STDLIB_H
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
 #define RAND_MAX 0x7fffffff
@@ -40,4 +43,8 @@ void srand (unsigned);
 void qsort (void *, size_t, size_t, int (*) (const void *, const void *));
 void *bsearch (const void *, const void *, size_t, size_t,
 	       int (*) (const void *, const void *));
+#ifdef __cplusplus
+}
+#endif
+
 #endif

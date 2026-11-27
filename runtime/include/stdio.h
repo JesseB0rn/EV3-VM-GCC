@@ -5,6 +5,9 @@
 #include <stddef.h>
 #include <stdarg.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 #define EOF (-1)
 
 typedef struct __lms_file FILE;
@@ -28,4 +31,8 @@ int fflush (FILE *);
 
 /* Core formatter: calls OUT (c, ctx) for every character.  */
 int __lms_format (void (*out) (int, void *), void *ctx, const char *fmt, va_list ap);
+#ifdef __cplusplus
+}
+#endif
+
 #endif

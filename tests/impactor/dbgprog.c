@@ -27,5 +27,6 @@ int main(void)
   printf("counter=%d\n", counter);
   counter += accumulate(2);
   printf("final=%d\n", counter);
+  printf("%s %.1f\n", message, ratio);
   return counter;
 }
