@@ -165,6 +165,21 @@ class SimDebuggerTest(unittest.TestCase):
         self.assertIn("final=19", out)
 
 
+class CxxDebuggerTest(unittest.TestCase):
+    def test_demangled_breakpoint(self):
+        img = os.path.join(TMP, "cxx.rbf")
+        srcs = [os.path.join(ROOT, "tests", "c", "cxx_multi", f) for f in ("a.cpp", "b.cpp")]
+        subprocess.check_call([GCC.replace("gcc", "g++"), "-O0", "-g"] + srcs + ["-o", img])
+        out = io.StringIO()
+        image = open(img, "rb").read()
+        d = Debugger(SimTarget(image, out=out), image, DebugInfo(img + ".dbg"), out=out)
+        d.loop(io.StringIO("break Square::area\nrun\nbt\ndelete\nc\n"))
+        text = out.getvalue()
+        self.assertIn("<Square::area() const+0>", text)
+        self.assertIn("<from_a()+", text)
+        self.assertIn("[program exited with status 0]", text)
+
+
 class BrickDebuggerTest(unittest.TestCase):
     def test_debug_over_protocol(self):
         img = build(debug=True)

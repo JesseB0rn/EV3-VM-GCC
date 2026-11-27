@@ -47,6 +47,22 @@ class DebugError(Exception):
 # Symbols and lines
 # ---------------------------------------------------------------------------
 
+def demangle(names):
+    """Mangled C++ names -> readable names (host c++filt, if installed)."""
+    import shutil
+    import subprocess
+    tool = shutil.which("c++filt") or shutil.which("llvm-cxxfilt")
+    if not names or not tool:
+        return {}
+    try:
+        r = subprocess.run([tool], input="\n".join(names), capture_output=True,
+                           text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    out = r.stdout.splitlines()
+    return {m: d for m, d in zip(names, out) if d and d != m} if len(out) == len(names) else {}
+
+
 class DebugInfo:
     def __init__(self, path=None):
         self.symbols, self.functions, self.lines = {}, [], []
@@ -58,6 +74,8 @@ class DebugInfo:
             self.functions = d["functions"]
             self.lines = d["lines"]
             self.tasks = d.get("tasks", 0)
+        self.demangled = demangle([k for k in self.symbols if k.startswith("_Z")])
+        self.functions = [[a, e, self.demangled.get(n, n)] for a, e, n in self.functions]
         self.func_starts = [f[0] for f in self.functions]
         self.line_addrs = [l[0] for l in self.lines]
         self.line_starts = {l[0] for l in self.lines if len(l) < 4 or l[3]}
@@ -93,14 +111,19 @@ class DebugInfo:
         return s
 
     def lookup(self, name):
-        return self.symbols.get(name)
+        s = self.symbols.get(name)
+        if s is None:
+            for m, d in self.demangled.items():
+                if d == name:
+                    return self.symbols[m]
+        return s
 
     def resolve_code(self, spec):
         """function name, FILE:LINE, or a number -> code address."""
         spec = spec.strip().lstrip("*")
         if spec.isdigit() or spec.startswith("0x"):
             return int(spec, 0)
-        if ":" in spec:
+        if ":" in spec and spec.rsplit(":", 1)[1].isdigit():
             file, line = spec.rsplit(":", 1)
             line = int(line)
             best = None
@@ -112,6 +135,15 @@ class DebugInfo:
                 raise DebugError("no code for %s" % spec)
             return best[0]
         s = self.symbols.get(spec)
+        if not s:
+            # C++: demangled name, with or without the parameter list
+            matches = [m for m, d in self.demangled.items()
+                       if d == spec or d.split("(")[0] == spec]
+            if len(matches) > 1:
+                raise DebugError("%s is ambiguous: %s" % (spec, ", ".join(
+                    sorted(self.demangled[m] for m in matches))))
+            if matches:
+                s = self.symbols[matches[0]]
         if not s or s["kind"] != "code":
             raise DebugError("no function %s" % spec)
         return s["addr"]

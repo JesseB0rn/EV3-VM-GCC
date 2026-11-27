@@ -312,6 +312,9 @@ counter = 5 (0x00000005)
 (impactor) set counter = 100
 ```
 
+C++ names are shown demangled (via the host's `c++filt`), and breakpoints
+accept them (`break Screen::show`).
+
 Commands: `run`, `continue`, `step`, `next`, `stepi`, `finish`, `pause`
 (Ctrl-C), `break`, `delete`, `info b|functions|threads|status`, `print[/x|d|u|f|s|c]`,
 `x/N`, `set`, `regs`, `bt`, `list`, `disas`, `kill`, `quit`.
@@ -413,11 +416,10 @@ build/venv/bin/python tests/hw_run.py          # compiler test suite on a connec
   colour sensor on port 1. It covers detection, timed and stepped motor moves
   with tacho checks, sound, LCD graphics and a live reflected-light display.
 
-**Status:** verified on an EV3 with firmware V1.09H over USB. All 32 runs of
-the C test suite pass on the brick, including the parallel-task test, and so
-do the hardware self-test (medium motor and colour sensor), the tasks demo
-and the debugger features. The C++ tests pass in the simulator; they have not
-been run on the brick yet. Bluetooth and WiFi are implemented from the
+**Status:** verified on an EV3 with firmware V1.09H over USB. All 44 runs of
+the test suite (C, C++ and parallel tasks, -O0 to -Os) pass on the brick, and
+so do the hardware self-test (medium motor and colour sensor), the tasks
+demo and the debugger features (also for C++ programs). Bluetooth and WiFi are implemented from the
 protocol specification but have not been tested on hardware yet.
 
 ## Limitations
