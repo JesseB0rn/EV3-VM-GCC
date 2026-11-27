@@ -2,6 +2,11 @@
    UI_WRITE PUT_STRING (visible in the console of the VM process).  */
 #include <stdio.h>
 #include <string.h>
+#include <ev3/task.h>
+
+extern mutex_t __lms_libc_lock;
+#define LOCK() mutex_lock (&__lms_libc_lock)
+#define UNLOCK() mutex_unlock (&__lms_libc_lock)
 
 struct __lms_file { int dummy; };
 static struct __lms_file out_file, err_file;
@@ -32,16 +37,24 @@ term_write (const char *s, size_t n)
 static char obuf[128];
 static size_t olen;
 
-int
-fflush (FILE *f)
+static void
+flush_unlocked (void)
 {
-  (void) f;
   if (olen)
     {
       term_write (obuf, olen);
       olen = 0;
     }
   __asm__ volatile ("UI_WRITE WRITE_FLUSH");
+}
+
+int
+fflush (FILE *f)
+{
+  (void) f;
+  LOCK ();
+  flush_unlocked ();
+  UNLOCK ();
   return 0;
 }
 
@@ -55,12 +68,20 @@ flush_at_exit (void)
     __lms_dbg_exit ();
 }
 
-int
-fputc (int c, FILE *f)
+static void
+put_unlocked (int c, FILE *f)
 {
   obuf[olen++] = (char) c;
   if (olen == sizeof obuf || c == '\n' || f == stderr)
-    fflush (f);
+    flush_unlocked ();
+}
+
+int
+fputc (int c, FILE *f)
+{
+  LOCK ();
+  put_unlocked (c, f);
+  UNLOCK ();
   return (unsigned char) c;
 }
 
@@ -73,16 +94,21 @@ putchar (int c)
 int
 fputs (const char *s, FILE *f)
 {
+  LOCK ();
   while (*s)
-    fputc (*s++, f);
+    put_unlocked (*s++, f);
+  UNLOCK ();
   return 0;
 }
 
 int
 puts (const char *s)
 {
-  fputs (s, stdout);
-  fputc ('\n', stdout);
+  LOCK ();
+  while (*s)
+    put_unlocked (*s++, stdout);
+  put_unlocked ('\n', stdout);
+  UNLOCK ();
   return 0;
 }
 
@@ -598,7 +624,7 @@ __lms_format (outfn out, void *ctx, const char *fmt, va_list ap)
 static void
 out_file_fn (int c, void *ctx)
 {
-  fputc (c, (FILE *) ctx);
+  put_unlocked (c, (FILE *) ctx);
 }
 
 struct strbuf
@@ -621,7 +647,10 @@ out_str (int c, void *ctx)
 int
 vfprintf (FILE *f, const char *fmt, va_list ap)
 {
-  return __lms_format (out_file_fn, f, fmt, ap);
+  LOCK ();
+  int r = __lms_format (out_file_fn, f, fmt, ap);
+  UNLOCK ();
+  return r;
 }
 
 int

@@ -39,6 +39,8 @@ impactor download --run robot.rbf          # USB, Bluetooth or WiFi
   `malloc`, and inline VM assembly.
 * **EV3 API** (`<ev3.h>`): motors, sensors, display, sound, buttons, LEDs,
   timers and battery. Each call compiles to a single firmware instruction.
+* **Parallel tasks** on the VM's own threads (`<ev3/task.h>`): each task
+  has its own registers and stack, with mutexes, join and stop.
 * **Small C library**: `stdio` (exact `printf`, including floats), `string`,
   `stdlib`, `math`, `ctype` and `setjmp`.
 * **EV3 Impactor**: downloads, runs and manages programs over USB, Bluetooth
@@ -55,6 +57,7 @@ impactor download --run robot.rbf          # USB, Bluetooth or WiFi
 
 * [Installation](#installation)
 * [Writing programs](#writing-programs)
+* [Parallel tasks](#parallel-tasks)
 * [EV3 Impactor](#ev3-impactor-download-run-debug)
 * [How it works](#how-it-works)
 * [Testing](#testing)
@@ -124,6 +127,7 @@ All functions are `static inline` wrappers around firmware bytecodes
 | `ev3/button.h` | `button_pressed`, `button_short_press`, `button_long_press`, `button_wait_press`, `led_set` |
 | `ev3/timer.h` | `wait_ms`, `timer_ms`, `timer_us` |
 | `ev3/system.h` | `battery_voltage`, `battery_level`, `keep_alive`, `ev3_random`, `set_volume` |
+| `ev3/task.h` | `task_start`, `task_join`, `task_stop`, `task_running`, `task_self`, `task_yield`, `mutex_lock/unlock` (see [Parallel tasks](#parallel-tasks)) |
 | `ev3/debug.h` | `dbg_break`, `dbg_attached` (see [Debugging](#debugging-on-the-brick)) |
 
 Motor `PORTS` arguments are bit masks (`OUT_A | OUT_B`), and `PORT` arguments
@@ -155,12 +159,66 @@ static inline int read_pct(int port)
 | `-O0` … `-O3`, `-Os`, `-g`, … | as usual |
 | `-mstack=SIZE`, `-mheap=SIZE` | stack and heap reserved in the VM globals (default 16k / 32k) |
 | `-mslot=N` | program slot the image runs in (default 1, the user slot) |
+| `-mtasks=N`, `-mtask-stack=SIZE` | parallel task slots (0–7; default 4 when `<ev3/task.h>` is used) and their stack size (default 4k) |
 | `-Wl,-Map=FILE` | linker map |
 | `-g` (at link time) | also writes `IMAGE.rbf.dbg` (symbols and line table for the debugger) |
 
 `lms-elf-objdump prog.rbf` disassembles an image, `lms-elf-gcc -S` shows the
 generated LMS assembly, and `lms-elf-run [--trace] [--log] prog.rbf` runs it in
 the simulator.
+
+## Parallel tasks
+
+```c
+#include <ev3.h>
+#include <ev3/task.h>
+
+static volatile int light;
+
+static void sensor_task(void *arg)
+{
+  for (;;) { light = color_reflected(IN_1); wait_ms(20); }
+}
+
+static void blink_task(void *arg)
+{
+  for (;;) { led_set(LED_GREEN); wait_ms(250); led_set(LED_OFF); wait_ms(250); }
+}
+
+int main(void)
+{
+  task_start(sensor_task, 0);
+  task_start(blink_task, 0);
+  while (!button_pressed(BUTTON_ENTER))
+    {
+      motor_on(OUT_A, light - 50);
+      wait_ms(50);
+    }
+  return 0;                       /* stops all tasks */
+}
+```
+
+Tasks are the VM's own threads. The linker adds one extra VMTHREAD object
+per task slot (4 by default, set with `-mtasks=`). Each slot has its own
+locals, so it gets its own register file and its own stack, while all tasks
+share the code and the program's memory. The firmware switches threads every
+200 instructions and whenever a thread waits (`wait_ms`, `motor_wait`,
+`sound_wait`, `task_yield`, …).
+
+* `task_start(fn, arg)` returns a handle, or -1 when all slots are busy.
+  Slots are reused, but a handle stays unique, so a stale handle never
+  affects a newer task.
+* `task_join`, `task_running`, `task_stop` and `task_self` (0 = `main`).
+* `mutex_t` (`mutex_lock`/`mutex_unlock`): the VM has no atomic
+  read-modify-write instruction, so mutexes use Lamport's bakery algorithm.
+  `malloc`/`free` and `stdio` are protected internally.
+* Returning from `main` or calling `exit()` in any task ends the program and
+  stops all tasks.
+* The debugger names the thread of every halt (`[task 2]`). `info threads`
+  lists the slots, and in the simulator also each thread's current location.
+
+See `examples/tasks.c` for a demo that uses a motor, a sensor, the LED and
+sound at the same time.
 
 ## EV3 Impactor: download, run, debug
 
@@ -203,7 +261,7 @@ counter = 5 (0x00000005)
 ```
 
 Commands: `run`, `continue`, `step`, `next`, `stepi`, `finish`, `pause`
-(Ctrl-C), `break`, `delete`, `info b|functions|status`, `print[/x|d|u|f|s|c]`,
+(Ctrl-C), `break`, `delete`, `info b|functions|threads|status`, `print[/x|d|u|f|s|c]`,
 `x/N`, `set`, `regs`, `bt`, `list`, `disas`, `kill`, `quit`.
 
 **In the simulator** you get the full set: instruction and line
@@ -302,15 +360,18 @@ build/venv/bin/python tests/hw_run.py          # compiler test suite on a connec
   colour sensor on port 1. It covers detection, timed and stepped motor moves
   with tacho checks, sound, LCD graphics and a live reflected-light display.
 
-**Status:** verified on an EV3 with firmware V1.09H over USB. All 28 runs of
-the compiler test suite pass on the brick, and so do the hardware self-test
-(medium motor and colour sensor) and the debugger features. Bluetooth and WiFi
+**Status:** verified on an EV3 with firmware V1.09H over USB. All 32 runs of
+the compiler test suite pass on the brick, including the parallel-task test,
+and so do the hardware self-test (medium motor and colour sensor), the tasks
+demo and the debugger features. Bluetooth and WiFi
 are implemented from the protocol specification but have not been tested on
 hardware yet.
 
 ## Limitations
 
-* One VM thread: the EV3's parallel tasks (BLOCK objects) are not exposed yet.
+* At most 7 parallel tasks plus `main`. A task stopped with `task_stop`
+  must not be holding a mutex. When several tasks halt in the debugger at
+  once, the brick debugger follows only one of them.
 * Memory accessed through pointers costs about two VM instructions; variables
   the compiler keeps in registers are faster. Variable right shifts and
   unsigned division are library calls.
@@ -334,7 +395,7 @@ hardware yet.
 | `tools/lmstools/impactor/` | EV3 Impactor: protocol, brick emulator, debugger, project template |
 | `bin/` | command wrappers (`impactor`, `lms-as`, `lms-ld`, `lms-run`, …) |
 | `runtime/` | `libgcc` replacement, C library, EV3 API headers, debug stub |
-| `examples/` | example programs and the `hwtest` hardware self-test project |
+| `examples/` | example programs (`hello`, `line_follower`, `drive_square`, `tasks`) and the `hwtest` hardware self-test project |
 | `tests/` | compiler, Impactor and on-hardware test suites |
 
 ## License

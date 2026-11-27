@@ -52,7 +52,7 @@
 #undef  LIBGCC_SPEC
 #define LIBGCC_SPEC "-lgcc"
 #undef  LINK_SPEC
-#define LINK_SPEC "%{mstack=*:--stack=%*} %{mheap=*:--heap=%*} %{mslot=*:--slot=%*} %{g*:--debug-info}"
+#define LINK_SPEC "%{mstack=*:--stack=%*} %{mheap=*:--heap=%*} %{mslot=*:--slot=%*} %{mtasks=*:--tasks=%*} %{mtask-stack=*:--task-stack=%*} %{g*:--debug-info}"
 #undef  ASM_SPEC
 #define ASM_SPEC ""
 #undef  CC1_SPEC

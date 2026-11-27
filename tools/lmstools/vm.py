@@ -246,11 +246,22 @@ class VM:
         if err:
             raise VMError("validation failed: " + err)
         size, ver, nobj, gbytes = struct.unpack_from("<IHHI", self.img, 4)
-        off, owner, trig, lbytes = struct.unpack_from("<IHHI", self.img, 16)
         self.globals = bytearray(gbytes)
-        self.locals = bytearray(lbytes)
+        # VM threads: one entry per object (VMTHREAD), object 1 starts.
+        self.objs = []
+        for k in range(nobj):
+            off, owner, trig, lbytes = struct.unpack_from("<IHHI", self.img, 16 + 12 * k)
+            if owner:
+                raise VMError("BLOCK objects are not supported by the simulator")
+            self.objs.append({"id": k + 1, "start": off, "ip": off, "locals": bytearray(lbytes),
+                              "running": k == 0, "wait": 0.0, "calls": [], "lr_set": 0})
+        self.cur = 0
+        self.locals = self.objs[0]["locals"]
         self.value = bytearray(4)
-        self.ip = off
+        self.ip = self.objs[0]["start"]
+        self.slice = 0
+        self.need_switch = False
+        self.exit_r0 = 0
         self.out = stdout or sys.stdout
         self.max_steps = max_steps
         self.trace = trace
@@ -268,8 +279,6 @@ class VM:
         self.slot = isa.DEFAULT_SLOT
         self.halted = False
         self.track_calls = False
-        self.call_stack = []
-        self._lr_set = 0
         self.ops = self._build_ops()
 
     # -- parameter access ---------------------------------------------------
@@ -380,14 +389,67 @@ class VM:
         b[o:o + len(data)] = data
 
     # -- run ----------------------------------------------------------------
+    PRG_PRIORITY = 200      # instructions per time slice (firmware PRG_PRIORITY)
+
+    @property
+    def call_stack(self):
+        return self.objs[self.cur]["calls"]
+
+    @property
+    def thread(self):
+        """Object id of the running VM thread."""
+        return self.objs[self.cur]["id"]
+
+    def _schedule(self):
+        """Switch to the next runnable VM thread (firmware ObjectExec)."""
+        self.objs[self.cur]["ip"] = self.ip
+        self.need_switch = False
+        self.slice = 0
+        while True:
+            running = [o for o in self.objs if o["running"]]
+            if not running:
+                self.halted = True
+                return False
+            n = len(self.objs)
+            for i in range(1, n + 1):
+                k = (self.cur + i) % n
+                o = self.objs[k]
+                if o["running"] and o["wait"] <= self.clock_ms:
+                    self.cur = k
+                    self.locals = o["locals"]
+                    self.ip = o["ip"]
+                    return True
+            # every thread waits for a timer
+            if not self.idle(min(o["wait"] for o in running)):
+                return False
+
+    def idle(self, until):
+        """No thread can run before UNTIL (ms): advance the clock."""
+        if self.realtime and until > self.clock_ms:
+            time.sleep((until - self.clock_ms) / 1000.0)
+        self.clock_ms = max(self.clock_ms, until)
+        return True
+
+    def block(self, until=0.0):
+        """Called by an instruction that must wait: re-execute it later."""
+        self.ip = self._start
+        self.objs[self.cur]["wait"] = until
+        self.need_switch = True
+
     def step(self):
         """Execute one instruction; returns False once the program ended."""
         if self.halted:
             return False
+        if self.need_switch or self.slice >= self.PRG_PRIORITY \
+                or self.objs[self.cur]["wait"] > self.clock_ms or not self.objs[self.cur]["running"]:
+            if not self._schedule():
+                return not self.halted
+        self.objs[self.cur]["wait"] = 0.0
         if self.max_steps is not None and self.steps >= self.max_steps:
             raise VMError("step limit (%d) exceeded" % self.max_steps)
         self.steps += 1
-        start = self.ip
+        self.slice += 1
+        start = self._start = self.ip
         op = self.img[self.ip]
         self.ip += 1
         name = isa.OPNAMES.get(op)
@@ -408,15 +470,16 @@ class VM:
             self.halted = True
             return False
         self.clock_ms += 0.001       # ~1 us per instruction
-        if self.track_calls:
+        if self.track_calls and self.objs[self.cur]["running"] and self.ip != self._start:
+            o = self.objs[self.cur]
             lr = struct.unpack_from("<i", self.locals, isa.REGS["lr"])[0]
             if self.locals[isa.REGS["lr"]:isa.REGS["lr"] + 4] != lr_before:
-                self._lr_set = 2
-            if name == "JR" and self._lr_set > 0:
+                o["lr_set"] = 2
+            if name == "JR" and o["lr_set"] > 0:
                 self.call_stack.append((lr, start, self.ip))   # (return, call site, target)
-                self._lr_set = 0
+                o["lr_set"] = 0
             else:
-                self._lr_set = max(0, self._lr_set - 1)
+                o["lr_set"] = max(0, o["lr_set"] - 1)
             while self.call_stack and self.ip == self.call_stack[-1][0]:
                 self.call_stack.pop()
         return True
@@ -427,9 +490,7 @@ class VM:
         return self.exit_code()
 
     def exit_code(self):
-        if len(self.locals) < 4:
-            return 0
-        return struct.unpack_from("<i", self.locals, isa.REGS["r0"])[0]
+        return self.exit_r0
 
     def reg(self, name):
         return struct.unpack_from("<i", self.locals, isa.REGS[name])[0]
@@ -597,8 +658,44 @@ class VM:
         ops["NOP"] = nop
 
         def object_end():
-            raise Halt()
+            o = self.objs[self.cur]
+            if len(self.locals) >= 4:
+                self.exit_r0 = struct.unpack_from("<i", self.locals, isa.REGS["r0"])[0]
+            o["running"] = False
+            o["ip"] = self.ip = o["start"]
+            o["calls"] = []
+            self.need_switch = True
+            if not any(x["running"] for x in self.objs):
+                raise Halt()
         ops["OBJECT_END"] = object_end
+
+        def obj_arg():
+            k = self.g16() & 0xFFFF
+            if not 1 <= k <= len(self.objs):
+                return None
+            return self.objs[k - 1]
+
+        def object_start():
+            o = obj_arg()
+            if o is not None:
+                o.update(running=True, ip=o["start"], wait=0.0, calls=[], lr_set=0)
+        ops["OBJECT_START"] = object_start
+
+        def object_stop():
+            o = obj_arg()
+            if o is not None:
+                o["running"] = False
+                self.need_switch = True
+        ops["OBJECT_STOP"] = object_stop
+
+        def object_wait():
+            o = obj_arg()
+            if o is not None and o["running"]:
+                self.block()
+        ops["OBJECT_WAIT"] = object_wait
+
+        def sleep():
+            self.need_switch = True
 
         def program_stop():
             self.g16()
@@ -620,8 +717,8 @@ class VM:
                     return
                 if obj == 0:
                     ram = self.globals
-                elif obj == 1:
-                    ram = self.locals
+                elif obj <= len(self.objs):
+                    ram = self.objs[obj - 1]["locals"]
                 else:
                     return
                 n = len(ram)
@@ -648,7 +745,7 @@ class VM:
         ops["TIMER_READ"] = lambda: self.p32(int(self.clock_ms))
         ops["TIMER_READ_US"] = lambda: self.p32(int(self.clock_ms * 1000))
         ops["KEEP_ALIVE"] = lambda: self.g8()
-        ops["SLEEP"] = nop
+        ops["SLEEP"] = sleep
         ops["RANDOM"] = self.op_random
         ops["SOUND"] = self.op_sound
         ops["SOUND_TEST"] = lambda: self.p8(0)
@@ -847,9 +944,7 @@ class VM:
         buf, off = self.par()
         target = struct.unpack_from("<I", buf, off)[0]
         if target > self.clock_ms:
-            if self.realtime:
-                time.sleep((target - self.clock_ms) / 1000.0)
-            self.clock_ms = float(target)
+            self.block(float(target))
 
     def op_random(self):
         lo, hi = self.g16(), self.g16()

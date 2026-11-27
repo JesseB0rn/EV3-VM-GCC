@@ -186,8 +186,12 @@ def enc_var(off, glob, handle, w):
 
 class Linker:
     def __init__(self, stack=isa.DEFAULT_STACK, heap=isa.DEFAULT_HEAP,
-                 slot=isa.DEFAULT_SLOT, entry="main", undefined=()):
+                 slot=isa.DEFAULT_SLOT, entry="main", undefined=(), tasks=None,
+                 task_stack=isa.DEFAULT_TASK_STACK):
         self.force_undefined = set(undefined)
+        self.tasks = tasks              # None: automatic (see link())
+        self.task_stack = task_stack
+        self.ntasks = 0
         self.stack = stack
         self.heap = heap
         self.slot = slot
@@ -231,7 +235,8 @@ class Linker:
     def linker_symbols():
         return {"__lms_slot", "__heap_start", "__heap_end", "__stack_top",
                 "__stack_limit", "__data_start", "__bss_start", "__bss_end",
-                "__end", "__lms_exit", "__global_bytes", "__lms_start"}
+                "__end", "__lms_exit", "__global_bytes", "__lms_start",
+                "__lms_tasks", "__lms_ntasks", "__lms_task_stack"}
 
     # -- symbol scoping -----------------------------------------------------
     def qualify(self):
@@ -354,14 +359,22 @@ class Linker:
             self.syms[name] = ("data", len(mem))
             mem.extend(bytes(size))
         align(4)
+        # Parallel task table: per task {fn, arg, state, reserved}.
+        self.task_table = len(mem)
+        mem.extend(bytes(16 * self.ntasks))
         self.bss_end = len(mem)
         heap_start = len(mem)
         heap_end = heap_start + self.heap
-        stack_top = (heap_end + self.stack + 3) & ~3
+        self.task_stack = (self.task_stack + 3) & ~3
+        self.task_stack_tops = [heap_end + self.task_stack * (i + 1) for i in range(self.ntasks)]
+        stack_base = heap_end + self.task_stack * self.ntasks
+        stack_top = (stack_base + self.stack + 3) & ~3
         self.global_bytes = stack_top
         self.mem = mem
+        self.syms["__lms_tasks"] = ("data", self.task_table)
         for name, val in (("__heap_start", heap_start), ("__heap_end", heap_end),
-                          ("__stack_limit", heap_end), ("__stack_top", stack_top),
+                          ("__stack_limit", stack_base), ("__stack_top", stack_top),
+                          ("__lms_ntasks", self.ntasks), ("__lms_task_stack", self.task_stack),
                           ("__data_start", self.data_start), ("__bss_start", self.bss_start),
                           ("__bss_end", self.bss_end), ("__end", self.bss_end),
                           ("__global_bytes", stack_top), ("__lms_slot", self.slot)):
@@ -417,6 +430,15 @@ class Linker:
         a.line("__lms_exit:")
         for e in self.fini_entries:
             self.emit_call(a, e)
+        # Stop the other VM threads ($tid = object id - 1 of this thread).
+        for k in range(2, 2 + self.ntasks):
+            a.line("JR_EQ32 $tid, %d, .Lskip%d" % (k - 1, k))
+            a.line("OBJECT_STOP %d" % k)
+            a.line(".Lskip%d:" % k)
+        if self.ntasks:
+            a.line("JR_EQ32 $tid, 0, .Lskip1")
+            a.line("OBJECT_STOP 1")
+            a.line(".Lskip1:")
         a.line("MOVE32_32 $r16, $r0")
         a.line("JR __lms_end")
         return a.sec["items"]
@@ -448,6 +470,26 @@ class Linker:
                     code.extend(s["items"])
         code.append(["label", "__lms_end"])
         code.append(["ins", "OBJECT_END", [], 0])
+        self.object_labels = ["__lms_start"]
+        for i in range(self.ntasks):
+            # One VMTHREAD object per task slot: own locals (registers) and
+            # stack; the code it calls is shared with object 1.
+            a = Assembler("<task%d>" % i)
+            a.gensym = 100000 * (i + 1)     # labels distinct from the startup's
+            ent = self.task_table + 16 * i
+            a.line("__lms_task_%d:" % i)
+            a.line("SUB32 -1, 2147483647, $kmin")
+            a.line("MOVE32_32 -128, $k80")
+            a.line("MOVE32_32 -32768, $k8000")
+            a.line("MOVE32_32 %d, $tid" % (i + 1))
+            a.line("MOVE32_32 %d, $sp" % self.task_stack_tops[i])
+            a.line("MOVE32_32 @%d, $r1" % ent)
+            a.line("MOVE32_32 @%d, $r0" % (ent + 4))
+            a.line("callr $r1")
+            a.line("MOVE32_32 0, @%d" % (ent + 8))
+            a.line("OBJECT_END")
+            code.extend(a.sec["items"])
+            self.object_labels.append("__lms_task_%d" % i)
         self.code = code
         for it in code:
             if it[0] == "label":
@@ -510,9 +552,13 @@ class Linker:
             return len(v) + 2
         return const_size(v)
 
+    @property
+    def base(self):
+        return 16 + 12 * (1 + self.ntasks)
+
     def relax(self):
         code = self.code
-        base = 16 + 12 * 1
+        base = self.base
         # mark branch operands
         for it in code:
             if it[0] == "ins" and it[1] in isa.BRANCH_OPS and it[2]:
@@ -550,7 +596,7 @@ class Linker:
 
     def encode(self):
         out = bytearray()
-        base = 16 + 12
+        base = self.base
         addr = base
         listing = []
         for it, w in zip(self.code, self.widths):
@@ -592,16 +638,25 @@ class Linker:
     # -- driver -------------------------------------------------------------
     def link(self):
         self.qualify()
+        if self.tasks is None:
+            # Task slots only when the program uses tasks (<ev3/task.h>).
+            used = any("__lms_tasks" in referenced_symbols(o) for o in self.objects)
+            self.ntasks = isa.DEFAULT_TASKS if used else 0
+        else:
+            self.ntasks = self.tasks
+        if not 0 <= self.ntasks <= isa.MAX_TASKS:
+            raise LinkError("--tasks must be between 0 and %d" % isa.MAX_TASKS)
         self.layout_data()
         self.collect_code()
         self.check_undefined()
         self.relax()
         code, self.listing = self.encode()
-        objs = 1
-        header = b"LEGO" + struct.pack("<IHHI", 16 + 12 * objs + len(code),
+        objs = 1 + self.ntasks
+        header = b"LEGO" + struct.pack("<IHHI", self.base + len(code),
                                        isa.BYTECODE_VERSION, objs, self.global_bytes)
-        objhdr = struct.pack("<IHHI", 16 + 12 * objs, 0, 0, isa.LOCAL_BYTES)
-        return header + objhdr + code
+        objhdrs = b"".join(struct.pack("<IHHI", self.syms[l][1], 0, 0, isa.LOCAL_BYTES)
+                           for l in self.object_labels)
+        return header + objhdrs + code
 
     def debug_info(self, image_name):
         """Symbols, function ranges and the line table for debuggers."""
@@ -636,7 +691,7 @@ class Linker:
             end = funcs[i + 1][0] if i + 1 < len(funcs) else self.code_end
             functions.append([addr, end, name])
         lines = []
-        addr = 16 + 12
+        addr = self.base
         for it, w in zip(self.code, self.widths):
             if it[0] != "ins":
                 continue
@@ -652,6 +707,8 @@ class Linker:
             "slot": self.slot,
             "regs": isa.REGS,
             "code_end": self.code_end,
+            "tasks": self.ntasks,
+            "objects": [self.syms[l][1] for l in self.object_labels],
             "symbols": symbols,
             "functions": functions,
             "lines": lines,
@@ -707,6 +764,10 @@ def main(argv=None):
             opts["stack"] = parse_size(a.split("=", 1)[1])
         elif a.startswith("--heap="):
             opts["heap"] = parse_size(a.split("=", 1)[1])
+        elif a.startswith("--tasks="):
+            opts["tasks"] = int(a.split("=", 1)[1])
+        elif a.startswith("--task-stack="):
+            opts["task_stack"] = parse_size(a.split("=", 1)[1])
         elif a.startswith("--slot="):
             opts["slot"] = int(a.split("=", 1)[1])
         elif a == "--debug-info":

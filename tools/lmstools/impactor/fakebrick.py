@@ -22,12 +22,12 @@ SYS_ROOT = "/home/root/lms2012/sys"
 
 
 class ProgramVM(VM):
-    """User program: timers follow the wall clock, blocking waits yield."""
+    """User program: timers follow the wall clock; when every VM thread is
+    waiting the runner sleeps instead of advancing simulated time."""
 
     def __init__(self, image):
         self.t0 = time.time()
         super().__init__(image, stdout=io.StringIO())
-        self.ops["TIMER_READY"] = self._timer_ready
         self.busy = False
 
     @property
@@ -38,16 +38,9 @@ class ProgramVM(VM):
     def clock_ms(self, v):
         pass
 
-    def step(self):
-        self._start = self.ip
-        return super().step()
-
-    def _timer_ready(self):
-        buf, off = self.par()
-        target = struct.unpack_from("<I", buf, off)[0]
-        if target > self.clock_ms:
-            self.ip = self._start          # re-execute later (BUSYBREAK)
-            self.busy = True
+    def idle(self, until):
+        self.busy = True
+        return False
 
 
 class DirectVM(VM):

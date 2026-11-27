@@ -50,12 +50,14 @@ class DebugError(Exception):
 class DebugInfo:
     def __init__(self, path=None):
         self.symbols, self.functions, self.lines = {}, [], []
+        self.tasks = 0
         self.path = path
         if path and os.path.exists(path):
             d = json.load(open(path))
             self.symbols = d["symbols"]
             self.functions = d["functions"]
             self.lines = d["lines"]
+            self.tasks = d.get("tasks", 0)
         self.func_starts = [f[0] for f in self.functions]
         self.line_addrs = [l[0] for l in self.lines]
         self.line_starts = {l[0] for l in self.lines if len(l) < 4 or l[3]}
@@ -194,7 +196,7 @@ Commands (abbreviations in brackets):
   pause                brick: ask the program to halt at the next check point
   break [b] LOC        breakpoint at FUNCTION, FILE:LINE or *ADDRESS
   delete [d] [N]       delete breakpoint N (all without N)
-  info b|functions|status
+  info b|functions|threads|status
   regs                 registers (snapshot at the halt, or live)
   print [p][/FMT] X    value of symbol, $reg, @address (FMT: d u x f s c)
   x[/N] X              hex dump N bytes at X
@@ -315,6 +317,8 @@ class Debugger:
                 self.say("[program exited with status %d]" % h["exit"])
             return
         where = h["pc"]
+        if self.info.tasks and not (h.get("stub") and h["reason"] == "pause" and h["arg"] == -1):
+            self.say("[%s]" % self.thread_name(h))
         if h.get("stub"):
             if h["reason"] == "pause" and h["arg"] == -1:
                 self.say("paused at program start - set breakpoints, then 'c'")
@@ -333,6 +337,35 @@ class Debugger:
         else:
             self.say("%s at %s" % (h.get("reason", "stopped"), self.info.describe(where)))
         self.show_line(where if not h.get("stub") or h["func"] else max(0, where - 1))
+
+    def thread_name(self, h=None):
+        """'main' or 'task N' for the thread of the current halt."""
+        h = h if h is not None else (self.halt or {})
+        if h.get("stub"):
+            tid = self.t.read32(0, self.block + OFF_REGS + isa.REGS["tid"])
+        elif isinstance(self.t, SimTarget):
+            tid = self.t.vm.thread - 1
+        else:
+            return "?"
+        return "main" if tid == 0 else "task %d" % tid
+
+    def threads(self):
+        self.say("  main    (thread 0)")
+        tbl = self.info.lookup("__lms_tasks")
+        if not tbl or not self.info.tasks:
+            return
+        raw = self.t.read(0, tbl["addr"], 16 * self.info.tasks)
+        for i in range(self.info.tasks):
+            fn, arg, state, gen = struct.unpack_from("<iiii", raw, 16 * i)
+            where = ""
+            if isinstance(self.t, SimTarget):
+                o = self.t.vm.objs[i + 1]
+                ip = self.t.vm.ip if self.t.vm.cur == i + 1 else o["ip"]
+                if o["running"]:
+                    where = "  at " + self.info.describe(ip)
+            self.say("  task %d  %s%s" % (i + 1, ("running %s(arg %d)" % (
+                self.info.function_at(fn)[2] if self.info.function_at(fn) else fn, arg))
+                if state else "free", where))
 
     def show_line(self, addr, context=0):
         l = self.info.line_at(addr)
@@ -627,6 +660,8 @@ class Debugger:
                     self.say("%d  %-20s %s" % (i, spec, self.info.describe(a)))
                 if not self.breaks:
                     self.say("no breakpoints")
+            elif arg.startswith("t"):
+                self.threads()
             elif arg.startswith("f"):
                 for a, e, name in self.info.functions:
                     self.say("%6d-%-6d %s" % (a, e, name))

@@ -33,6 +33,8 @@ def run_on_brick(brick, img, timeout=300):
     brick.start_program(path)
     d.attach(pause=True)
     d.brick_wait()
+    out.seek(0)
+    out.truncate()                      # drop the "paused at program start" note
     t0 = time.time()
     d.onecmd("c")
     return out.getvalue().replace("[program exiting]\n", "").replace("[program stopped]\n", ""), \
@@ -52,9 +54,15 @@ def main():
     failed = total = 0
     for name in names:
         src = os.path.join(TESTS, name + ".c")
-        host = os.path.join(tmp, name)
-        subprocess.check_call(["cc", "-O1", "-w", "-o", host, src, "-lm"])
-        expected = subprocess.run([host], capture_output=True, text=True).stdout
+        exp_file = os.path.join(TESTS, name + ".expected")
+        if os.path.exists(exp_file):
+            expected = open(exp_file).read()
+            if expected.startswith("#rc="):
+                expected = expected.split("\n", 1)[1]
+        else:
+            host = os.path.join(tmp, name)
+            subprocess.check_call(["cc", "-O1", "-w", "-o", host, src, "-lm"])
+            expected = subprocess.run([host], capture_output=True, text=True).stdout
         for o in a.opts or ["0", "1", "2", "s"]:
             total += 1
             img = os.path.join(tmp, "%s-O%s.rbf" % (name, o))

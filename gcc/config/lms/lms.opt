@@ -29,3 +29,11 @@ Target RejectNegative Joined Var(lms_heap_size_string)
 mslot=
 Target RejectNegative Joined Var(lms_slot_string)
 -mslot=N	Program slot the image runs in (default 1, the user slot).
+
+mtasks=
+Target RejectNegative Joined Var(lms_tasks_string)
+-mtasks=N	Number of parallel task slots (VM threads) in the image (0..7).
+
+mtask-stack=
+Target RejectNegative Joined Var(lms_task_stack_string)
+-mtask-stack=SIZE	Stack size of each parallel task (passed to the linker).

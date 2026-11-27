@@ -86,6 +86,9 @@ NULL_GUARD = 4                          # address 0..3 never holds an object
 DEFAULT_STACK = 16 * 1024
 DEFAULT_HEAP = 32 * 1024
 DEFAULT_SLOT = 1                        # USER_SLOT
+DEFAULT_TASKS = 4                       # task slots when <ev3/task.h> is used
+MAX_TASKS = 7                           # + main thread = 8 (bakery mutex size)
+DEFAULT_TASK_STACK = 4 * 1024
 BYTECODE_VERSION = 104
 
 # Opcodes whose last parameter is a relative branch offset.

@@ -1,0 +1,10 @@
+#rc=3
+slots 4 self 0
+shared 1200 ids 1 2 3
+recursion 55 210 465
+wake order 20 40 60
+fifth start -1
+malloc ok 1
+spinner stopped 1 running 0
+stale handle ignored 1 0
+done

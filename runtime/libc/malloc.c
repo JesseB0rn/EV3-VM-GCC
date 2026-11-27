@@ -2,6 +2,9 @@
    (__heap_start .. __heap_end, size set with -mheap=).  */
 #include <stdlib.h>
 #include <string.h>
+#include <ev3/task.h>
+
+extern mutex_t __lms_libc_lock;
 
 extern char __heap_start[], __heap_end[];
 
@@ -17,8 +20,19 @@ init (void)
   heap->size = (size_t) (__heap_end - __heap_start) & ~(size_t) 7;
 }
 
+static void *malloc_unlocked (size_t n);
+
 void *
 malloc (size_t n)
+{
+  mutex_lock (&__lms_libc_lock);
+  void *p = malloc_unlocked (n);
+  mutex_unlock (&__lms_libc_lock);
+  return p;
+}
+
+static void *
+malloc_unlocked (size_t n)
 {
   if (!heap)
     init ();
@@ -59,7 +73,11 @@ void
 free (void *p)
 {
   if (p)
-    ((hdr *) p - 1)->size &= ~(size_t) 1;
+    {
+      mutex_lock (&__lms_libc_lock);
+      ((hdr *) p - 1)->size &= ~(size_t) 1;
+      mutex_unlock (&__lms_libc_lock);
+    }
 }
 
 void *
